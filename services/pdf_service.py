@@ -4,7 +4,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
-    HRFlowable, KeepTogether
+    HRFlowable, KeepTogether, PageBreak
 )
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -131,6 +131,53 @@ def _label_val_table(rows, col_w=None):
         cmd.append(("FONTNAME",   (col,0), (col,-1), FONT_BOLD))
     t.setStyle(TableStyle(cmd))
     return t
+
+
+
+# ── Score matrices (worksheet style) ──────────────────────────────────────────
+def _matrix_tbl(key, rv, cv, cell=0.78*cm):
+    from services.rosa_scorer import matrices
+    m = matrices()[key]
+    rows, cols, data = m["rows"], m["cols"], m["data"]
+    try: rv = max(rows[0], min(rows[-1], int(rv)))
+    except (TypeError, ValueError): rv = None
+    try: cv = max(cols[0], min(cols[-1], int(cv)))
+    except (TypeError, ValueError): cv = None
+    grid = [[""] + [str(c) for c in cols]]
+    for i, r in enumerate(rows):
+        grid.append([str(r)] + [str(v) for v in data[i]])
+    t = Table(grid, colWidths=[cell] * (len(cols) + 1), rowHeights=[0.5*cm] * len(grid))
+    cmd = [
+        ("FONTNAME", (0,0), (-1,-1), FONT_REG), ("FONTSIZE", (0,0), (-1,-1), 9),
+        ("ALIGN", (0,0), (-1,-1), "CENTER"), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("GRID", (0,0), (-1,-1), 0.4, C_MGREY),
+        ("BACKGROUND", (0,0), (-1,0), C_LBLUE), ("BACKGROUND", (0,0), (0,-1), C_LBLUE),
+        ("TOPPADDING", (0,0), (-1,-1), 1), ("BOTTOMPADDING", (0,0), (-1,-1), 1),
+    ]
+    for i, r in enumerate(rows):
+        for j, c in enumerate(cols):
+            v = data[i][j]
+            bg = C_LGREEN if v <= 4 else C_LORANGE if v == 5 else C_LRED
+            cmd.append(("BACKGROUND", (j+1, i+1), (j+1, i+1), bg))
+    if rv is not None:
+        cmd.append(("BACKGROUND", (0, rows.index(rv)+1), (0, rows.index(rv)+1), colors.HexColor("#ffd54f")))
+    if cv is not None:
+        cmd.append(("BACKGROUND", (cols.index(cv)+1, 0), (cols.index(cv)+1, 0), colors.HexColor("#ffd54f")))
+    if rv is not None and cv is not None:
+        ci, ri = cols.index(cv)+1, rows.index(rv)+1
+        cmd += [("BACKGROUND", (ci, ri), (ci, ri), C_NAVY), ("TEXTCOLOR", (ci, ri), (ci, ri), C_WHITE),
+                ("FONTNAME", (ci, ri), (ci, ri), FONT_BOLD), ("BOX", (ci, ri), (ci, ri), 1.5, colors.HexColor("#ffd54f"))]
+    t.setStyle(TableStyle(cmd))
+    return t
+
+
+def _matrix_block(title, eq_lines, key, rv, cv, result_line):
+    items = [_p(title, size=11, bold=True, color=C_NAVY)]
+    for ln in eq_lines:
+        items.append(_p(ln, size=10))
+    items += [Spacer(1, 0.1*cm), _matrix_tbl(key, rv, cv), Spacer(1, 0.1*cm),
+              _p(result_line, size=11, bold=True, color=C_BLUE), Spacer(1, 0.3*cm)]
+    return KeepTogether(items)
 
 
 # ── Main generator ────────────────────────────────────────────────────────────
@@ -467,6 +514,57 @@ def generate_pdf(result: dict) -> str:
         ("BACKGROUND",    (0,2), (-1,3),  C_LGREY),
     ]))
     story.append(rec_tbl)
+    story.append(Spacer(1, 0.6*cm))
+
+    # ═══════════════════════════════════════════════════════
+    # 5. SCORE MATRICES + SUMMARY (worksheet style)
+    # ═══════════════════════════════════════════════════════
+    g = result.get
+    def sg(v):
+        try: v = int(v); return f"+{v}" if v > 0 else str(v)
+        except (TypeError, ValueError): return "–"
+    story.append(PageBreak())
+    story.append(_section_bar("5. เมทริกซ์คะแนนแต่ละส่วนและส่วนสรุป (Score Matrix)"))
+    story.append(Spacer(1, 0.25*cm))
+    story.append(_matrix_block(
+        "Section A – เก้าอี้ (Chair)",
+        [f"ความสูงเบาะ {g('chair_height_score','–')} + ความลึกเบาะ {g('pan_depth_score','–')} = แกนตั้ง {g('seat_pan_combined','–')}",
+         f"ที่วางแขน {g('armrest_score','–')} + พนักพิง {g('back_support_score','–')} = แกนนอน {g('armrest_back_combined','–')}"],
+        "A", g("seat_pan_combined"), g("armrest_back_combined"),
+        f"ค่าจากตาราง {g('table_a_score','–')} + Duration {sg(g('chair_duration'))} = Chair Score {g('section_a_score','–')}"))
+    story.append(_matrix_block(
+        "Section B – จอภาพและโทรศัพท์",
+        [f"จอภาพ {g('monitor_score','–')} + Duration {sg(g('section_b_duration'))} = แกนนอน {g('monitor_axis','–')}",
+         f"โทรศัพท์ {g('phone_score','–')} + Duration {sg(g('section_b_duration'))} = แกนตั้ง {g('phone_axis','–')}"],
+        "B", g("phone_axis"), g("monitor_axis"), f"Section B Score = {g('section_b_score','–')}"))
+    story.append(_matrix_block(
+        "Section C – เมาส์และคีย์บอร์ด",
+        [f"คีย์บอร์ด {g('keyboard_score','–')} + Duration {sg(g('section_c_duration'))} = แกนนอน {g('keyboard_axis','–')}",
+         f"เมาส์ {g('mouse_score','–')} + Duration {sg(g('section_c_duration'))} = แกนตั้ง {g('mouse_axis','–')}"],
+        "C", g("mouse_axis"), g("keyboard_axis"), f"Section C Score = {g('section_c_score','–')}"))
+    story.append(_matrix_block(
+        "Monitor and Peripherals Score",
+        [f"Monitor and Telephone {g('section_b_score','–')} × Mouse and Keyboard {g('section_c_score','–')}"],
+        "D", g("section_b_score"), g("section_c_score"), f"Peripherals and Monitor = {g('section_d_score','–')}"))
+    story.append(_matrix_block(
+        "ROSA Final Score",
+        [f"Chair {g('section_a_score','–')} × Peripherals and Monitor {g('section_d_score','–')}"],
+        "E", g("section_a_score"), g("section_d_score"), f"ROSA Final Score = {g('rosa_final_score','–')}"))
+    sum_tbl = Table(
+        [["Chair", "Monitor and\nTelephone", "Mouse and\nKeyboard", "Peripherals\nand Monitor", "ROSA Final\nScore"],
+         [str(g("section_a_score","–")), str(g("section_b_score","–")), str(g("section_c_score","–")),
+          str(g("section_d_score","–")), str(g("rosa_final_score","–"))]],
+        colWidths=[3.4*cm]*5, rowHeights=[1.0*cm, 1.1*cm])
+    sum_tbl.setStyle(TableStyle([
+        ("FONTNAME", (0,0), (-1,0), FONT_BOLD), ("FONTSIZE", (0,0), (-1,0), 10),
+        ("FONTNAME", (0,1), (-1,1), FONT_BOLD), ("FONTSIZE", (0,1), (-1,1), 16),
+        ("ALIGN", (0,0), (-1,-1), "CENTER"), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#9fb6d9")), ("GRID", (0,0), (-1,-1), 0.6, C_MGREY),
+        ("BACKGROUND", (4,1), (4,1), C_NAVY), ("TEXTCOLOR", (4,1), (4,1), C_WHITE),
+    ]))
+    story.append(_p("ส่วนสรุป (Summary)", size=11, bold=True, color=C_NAVY))
+    story.append(Spacer(1, 0.1*cm))
+    story.append(sum_tbl)
     story.append(Spacer(1, 0.6*cm))
 
     # ═══════════════════════════════════════════════════════

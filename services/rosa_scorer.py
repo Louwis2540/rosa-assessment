@@ -237,3 +237,32 @@ def calculate_rosa(data: dict) -> dict:
     final = calc_final(sec_a["section_a_score"], sec_b["section_b_score"], sec_c["section_c_score"])
 
     return {**sec_a, **sec_b, **sec_c, **final}
+
+
+def matrices() -> dict:
+    """Score matrices exactly as printed on the ROSA worksheet (for display)."""
+    def grid(table, rows, cols):
+        return [[table[(r, c)] for c in cols] for r in rows]
+
+    r_a, c_a = range(2, 9), range(2, 10)
+    r_b, c_b = range(0, 7), range(0, 8)
+    r_c, c_c = range(0, 8), range(0, 8)
+    r_d = c_d = range(1, 10)
+    r_e = c_e = range(1, 11)
+    return {
+        "A": {"title": "Section A – เก้าอี้ (Chair)", "row_label": "Seat pan height/depth",
+              "col_label": "Arm rest + Back support", "rows": list(r_a), "cols": list(c_a),
+              "data": grid(TABLE_A, r_a, c_a)},
+        "B": {"title": "Section B – จอภาพและโทรศัพท์", "row_label": "Phone",
+              "col_label": "Monitor", "rows": list(r_b), "cols": list(c_b),
+              "data": grid(TABLE_B, r_b, c_b)},
+        "C": {"title": "Section C – เมาส์และคีย์บอร์ด", "row_label": "Mouse",
+              "col_label": "Keyboard", "rows": list(r_c), "cols": list(c_c),
+              "data": grid(TABLE_C, r_c, c_c)},
+        "D": {"title": "Monitor and Peripherals Score", "row_label": "Monitor and Telephone",
+              "col_label": "Mouse and Keyboard", "rows": list(r_d), "cols": list(c_d),
+              "data": grid(TABLE_D, r_d, c_d)},
+        "E": {"title": "ROSA Final Score", "row_label": "Chair",
+              "col_label": "Peripherals and Monitor", "rows": list(r_e), "cols": list(c_e),
+              "data": [[max(r, c) for c in c_e] for r in r_e]},
+    }

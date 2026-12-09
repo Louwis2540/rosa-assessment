@@ -20,7 +20,7 @@ def _save_crops(data: dict):
     CROPS_CONFIG.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
 
 from config import settings
-from services.rosa_scorer import calculate_rosa
+from services.rosa_scorer import calculate_rosa, matrices
 from services.db_service import save_assessment, get_all_assessments, get_result_for_pdf
 from services.pdf_service import generate_pdf
 
@@ -121,6 +121,11 @@ async def api_crops(pw: str = ""):
     if pw != settings.admin_password:
         raise HTTPException(403, "Unauthorized")
     return JSONResponse(content={"crops": _load_crops(), "has_pdf": FULL_PAGE.exists()})
+
+
+@app.get("/data/tables")
+async def api_tables():
+    return JSONResponse(content=matrices())
 
 
 @app.get("/data/image-version")

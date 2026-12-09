@@ -895,6 +895,8 @@
         </div>
       </div>
 
+      <div id="r-matrices"></div>
+
       <div class="card shadow-sm mb-4">
         <div class="card-header bg-light fw-bold">รายละเอียดคะแนน</div>
         <div class="card-body p-0">
@@ -1008,7 +1010,7 @@
               <th>#</th><th>วันที่</th><th>ชื่อ-สกุล</th><th>แผนก</th><th>อาชีพ</th>
               <th class="text-center">A</th><th class="text-center">B</th>
               <th class="text-center">C</th><th class="text-center">D</th>
-              <th class="text-center">ROSA</th><th class="text-center">ความเสี่ยง</th><th>PDF</th>
+              <th class="text-center">ROSA</th><th class="text-center">ความเสี่ยง</th><th>Matrix</th><th>PDF</th>
             </tr>
           </thead>
           <tbody id="db-table-body"></tbody>
@@ -1115,9 +1117,14 @@
   </div>
 </div>
 
+<div class="modal fade" id="mx-modal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header"><h5 class="modal-title" id="mx-modal-title"></h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body bg-light" id="mx-modal-body"></div></div></div></div>
+
 {% endblock %}
 
 {% block extra_js %}
+<script src="/static/js/rosa-matrix.js"></script>
 <script>
 'use strict';
 
@@ -1423,6 +1430,7 @@ function renderResult(result) {
   document.getElementById('r-recommendations').innerHTML =
     tips.map(t => `<div class="mb-2"><i class="bi bi-arrow-right-circle text-primary me-2"></i>${t}</div>`).join('');
 
+  ROSA_M.showResult(result, 'r-matrices');
   const pdfBtn = document.getElementById('r-pdf-btn');
   if (result.pdf_url) {
     pdfBtn.href = result.pdf_url;
@@ -1518,6 +1526,7 @@ async function loadDashboard() {
 }
 
 function renderDashboard(records) {
+  window.__dbRecords = records;
   document.getElementById('db-loading').classList.add('d-none');
   const total = records.length;
   const high  = records.filter(r => r['ระดับความเสี่ยง'] === 'สูง').length;
@@ -1550,8 +1559,9 @@ function renderDashboard(records) {
       <td class="text-center fw-bold">${r['คะแนนSection_D']||''}</td>
       <td class="text-center"><span class="badge fs-6 bg-${sc}">${s}</span></td>
       <td class="text-center"><span class="badge bg-${lc}">${lv}</span></td>
+      <td><button class="btn btn-outline-primary btn-sm py-0" onclick="ROSA_M.showRecord(window.__dbRecords[${i}])"><i class="bi bi-grid-3x3-gap"></i></button></td>
       <td>${pdf}</td></tr>`;
-  }).join('') : '<tr><td colspan="12" class="text-center text-muted py-3">ยังไม่มีข้อมูล</td></tr>';
+  }).join('') : '<tr><td colspan="13" class="text-center text-muted py-3">ยังไม่มีข้อมูล</td></tr>';
 
   // Filter events
   const si = document.getElementById('search-input');
