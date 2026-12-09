@@ -1142,7 +1142,7 @@ function initView() {
     initAssessment();
   } else if (path.startsWith('/dashboard')) {
     requireAdmin('dashboard');
-  } else if (path.startsWith('/admin/images')) {
+  } else if (path.startsWith('/admin/images') || path.startsWith('/admin-images')) {
     requireAdmin('admin-images');
   } else {
     _origShowView('home');
@@ -1458,7 +1458,7 @@ async function doLogin() {
   const err = document.getElementById('login-error');
   err.classList.add('d-none');
   try {
-    const r = await fetch(`/api/dashboard?pw=${encodeURIComponent(pw)}`);
+    const r = await fetch(`/data/dashboard?pw=${encodeURIComponent(pw)}`);
     if (r.status === 403) { err.classList.remove('d-none'); return; }
     adminPW = pw;
     sessionStorage.setItem('admin_pw', pw);
@@ -1497,7 +1497,7 @@ window.showView = function(name) {
 initView();
 
 // Bust browser cache for assessment images whenever admin re-crops or uploads
-fetch('/api/image-version').then(r => r.json()).then(({v}) => {
+fetch('/data/image-version').then(r => r.json()).then(({v}) => {
   document.querySelectorAll('img[src*="/static/images/rosa/"]').forEach(img => {
     img.src = img.src.split('?')[0] + '?v=' + v;
   });
@@ -1509,7 +1509,7 @@ fetch('/api/image-version').then(r => r.json()).then(({v}) => {
 async function loadDashboard() {
   document.getElementById('db-loading').classList.remove('d-none');
   try {
-    const r = await fetch(`/api/dashboard?pw=${encodeURIComponent(adminPW)}`);
+    const r = await fetch(`/data/dashboard?pw=${encodeURIComponent(adminPW)}`);
     if (r.status === 403) { adminLogout(); return; }
     renderDashboard(await r.json());
   } catch(e) {
@@ -1585,7 +1585,7 @@ const IMG_W = 2376, IMG_H = 1836;
 let currentName = '', dragging = false, dragStart = {x:0,y:0}, cropRect = {x0:0,y0:0,x1:0,y1:0};
 
 async function loadAdminImages() {
-  const r = await fetch(`/api/crops?pw=${encodeURIComponent(adminPW)}`);
+  const r = await fetch(`/data/crops?pw=${encodeURIComponent(adminPW)}`);
   if (r.status === 403) { adminLogout(); return; }
   const {crops, has_pdf} = await r.json();
 

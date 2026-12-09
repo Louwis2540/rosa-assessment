@@ -105,7 +105,7 @@ async def download_pdf(id: str = "", t: str = ""):
 async def dashboard(request: Request, pw: str = ""):
     return _resp(request, "home.html")
 
-@app.get("/api/dashboard")
+@app.get("/data/dashboard")
 async def api_dashboard(pw: str = ""):
     if pw != settings.admin_password:
         raise HTTPException(403, "Unauthorized")
@@ -116,14 +116,14 @@ async def api_dashboard(pw: str = ""):
         print(f"Dashboard fetch error: {e}\n{traceback.format_exc()}")
     return JSONResponse(content=records)
 
-@app.get("/api/crops")
+@app.get("/data/crops")
 async def api_crops(pw: str = ""):
     if pw != settings.admin_password:
         raise HTTPException(403, "Unauthorized")
     return JSONResponse(content={"crops": _load_crops(), "has_pdf": FULL_PAGE.exists()})
 
 
-@app.get("/api/image-version")
+@app.get("/data/image-version")
 async def api_image_version():
     max_mtime = 0
     for f in ROSA_IMG_DIR.glob("*.png"):
@@ -140,6 +140,7 @@ async def health():
 
 # ── Admin: Image Manager ─────────────────────────────────────────────────────
 
+@app.get("/admin-images", response_class=HTMLResponse)
 @app.get("/admin/images", response_class=HTMLResponse)
 async def admin_images_page(request: Request, pw: str = ""):
     return _resp(request, "home.html")
