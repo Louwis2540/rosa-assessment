@@ -168,3 +168,72 @@ def get_result_for_pdf(row_id: str, token: str) -> Optional[dict]:
     if not r or not secrets.compare_digest(r["pdf_token"], token or ""):
         return None
     return r["result_json"]
+
+
+# ── Image overrides (admin crop/upload; Vercel disk is read-only) ─────────────
+import time as _time
+
+_img_cache = {"t": 0.0, "names": {}}
+
+
+def _ensure_images(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS rosa.images (
+            name       text PRIMARY KEY,
+            png        bytea NOT NULL,
+            x0 integer, y0 integer, x1 integer, y1 integer,
+            updated_at timestamptz NOT NULL DEFAULT now()
+        )
+        """
+    )
+    conn.commit()
+
+
+def save_image(name: str, png: bytes, coords: Optional[tuple] = None) -> None:
+    x0, y0, x1, y1 = coords if coords else (None, None, None, None)
+    with _connect() as conn:
+        _ensure_images(conn)
+        conn.execute(
+            """
+            INSERT INTO rosa.images (name, png, x0, y0, x1, y1, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, now())
+            ON CONFLICT (name) DO UPDATE SET
+              png = EXCLUDED.png,
+              x0 = COALESCE(EXCLUDED.x0, rosa.images.x0), y0 = COALESCE(EXCLUDED.y0, rosa.images.y0),
+              x1 = COALESCE(EXCLUDED.x1, rosa.images.x1), y1 = COALESCE(EXCLUDED.y1, rosa.images.y1),
+              updated_at = now()
+            """,
+            (name, png, x0, y0, x1, y1),
+        )
+        conn.commit()
+    _img_cache["t"] = 0.0
+
+
+def image_overrides() -> dict:
+    """name -> {'v': epoch, 'coords': {...} | None}. Cached 30 s; {} if DB unavailable."""
+    if _time.time() - _img_cache["t"] < 30:
+        return _img_cache["names"]
+    try:
+        with _connect() as conn:
+            _ensure_images(conn)
+            rows = conn.execute(
+                "SELECT name, x0, y0, x1, y1, extract(epoch from updated_at)::bigint AS v FROM rosa.images"
+            ).fetchall()
+        names = {}
+        for r in rows:
+            c = None if r["x0"] is None else {"x0": r["x0"], "y0": r["y0"], "x1": r["x1"], "y1": r["y1"]}
+            names[r["name"]] = {"v": int(r["v"]), "coords": c}
+        _img_cache.update(t=_time.time(), names=names)
+    except Exception as e:
+        print(f"image_overrides error: {e}")
+        _img_cache.update(t=_time.time() - 20, names=_img_cache["names"])
+    return _img_cache["names"]
+
+
+def get_image(name: str) -> Optional[bytes]:
+    if name not in image_overrides():
+        return None
+    with _connect() as conn:
+        r = conn.execute("SELECT png FROM rosa.images WHERE name = %s", (name,)).fetchone()
+    return bytes(r["png"]) if r else None

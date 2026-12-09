@@ -1,10 +1,10 @@
 from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
-from fastapi.responses import HTMLResponse, JSONResponse, Response, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from datetime import datetime
 from pathlib import Path
-import json, os, tempfile, io, traceback
+import json, os, re, tempfile, io, traceback
 
 CROPS_CONFIG = Path("config/crops.json")
 FULL_PAGE    = Path("static/images/rosa/page_1_full.png")
@@ -21,7 +21,8 @@ def _save_crops(data: dict):
 
 from config import settings
 from services.rosa_scorer import calculate_rosa, matrices
-from services.db_service import save_assessment, get_all_assessments, get_result_for_pdf
+from services.db_service import (save_assessment, get_all_assessments, get_result_for_pdf,
+                                 save_image, get_image, image_overrides)
 from services.pdf_service import generate_pdf
 
 app = FastAPI(title=settings.app_title, version=settings.app_version)
@@ -120,7 +121,11 @@ async def api_dashboard(pw: str = ""):
 async def api_crops(pw: str = ""):
     if pw != settings.admin_password:
         raise HTTPException(403, "Unauthorized")
-    return JSONResponse(content={"crops": _load_crops(), "has_pdf": FULL_PAGE.exists()})
+    crops = _load_crops()
+    for n, o in image_overrides().items():
+        if n in crops and o["coords"]:
+            crops[n].update(o["coords"])
+    return JSONResponse(content={"crops": crops, "has_pdf": FULL_PAGE.exists()})
 
 
 @app.get("/data/tables")
@@ -135,7 +140,26 @@ async def api_image_version():
         mtime = f.stat().st_mtime
         if mtime > max_mtime:
             max_mtime = mtime
+    for o in image_overrides().values():
+        max_mtime = max(max_mtime, o["v"])
     return JSONResponse({"v": int(max_mtime)})
+
+
+@app.get("/img/{name}.png")
+async def rosa_image(name: str):
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+        raise HTTPException(404)
+    data = None
+    try:
+        data = get_image(name)
+    except Exception as e:
+        print(f"image db error: {e}")
+    if data:
+        return Response(data, media_type="image/png", headers={"Cache-Control": "public, max-age=60"})
+    p = ROSA_IMG_DIR / f"{name}.png"
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/health")
@@ -157,6 +181,8 @@ async def admin_recrop(request: Request):
     if body.get("pw") != settings.admin_password:
         raise HTTPException(403, "Unauthorized")
     name = body["name"]
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+        raise HTTPException(400, "Invalid name")
     x0, y0, x1, y1 = int(body["x0"]), int(body["y0"]), int(body["x1"]), int(body["y1"])
     if not FULL_PAGE.exists():
         raise HTTPException(400, "Full page image missing — run extract_images.py first")
@@ -167,16 +193,11 @@ async def admin_recrop(request: Request):
     y0, y1 = max(0, y0), min(H, y1)
     if x1 <= x0 or y1 <= y0:
         raise HTTPException(400, "Invalid crop region")
-    try:
-        img.crop((x0, y0, x1, y1)).save(ROSA_IMG_DIR / f"{name}.png")
-    except OSError:
-        raise HTTPException(501, "เซิร์ฟเวอร์นี้เขียนไฟล์ไม่ได้ — แก้รูปในเครื่องแล้ว commit เข้า repo")
-    crops = _load_crops()
-    if name in crops:
-        crops[name].update({"x0": x0, "y0": y0, "x1": x1, "y1": y1})
-        _save_crops(crops)
+    buf = io.BytesIO()
+    img.crop((x0, y0, x1, y1)).save(buf, "PNG")
+    save_image(name, buf.getvalue(), (x0, y0, x1, y1))
     ts = int(datetime.now().timestamp())
-    return JSONResponse({"ok": True, "src": f"/static/images/rosa/{name}.png?t={ts}"})
+    return JSONResponse({"ok": True, "src": f"/img/{name}.png?t={ts}"})
 
 
 @app.post("/admin/images/upload")
@@ -186,14 +207,15 @@ async def admin_upload_image(pw: str = Form(...), name: str = Form(...),
         raise HTTPException(403, "Unauthorized")
     if file.content_type not in {"image/png", "image/jpeg", "image/webp"}:
         raise HTTPException(400, "Only PNG/JPEG/WebP")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+        raise HTTPException(400, "Invalid name")
     content = await file.read()
     if len(content) > 5 * 1024 * 1024:
         raise HTTPException(400, "File too large (max 5 MB)")
     from PIL import Image as _PIL
     img = _PIL.open(io.BytesIO(content)).convert("RGB")
-    try:
-        img.save(ROSA_IMG_DIR / f"{name}.png", "PNG")
-    except OSError:
-        raise HTTPException(501, "เซิร์ฟเวอร์นี้เขียนไฟล์ไม่ได้ — แก้รูปในเครื่องแล้ว commit เข้า repo")
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    save_image(name, buf.getvalue())
     ts = int(datetime.now().timestamp())
-    return JSONResponse({"ok": True, "src": f"/static/images/rosa/{name}.png?t={ts}"})
+    return JSONResponse({"ok": True, "src": f"/img/{name}.png?t={ts}"})
