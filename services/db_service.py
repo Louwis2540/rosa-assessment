@@ -176,7 +176,13 @@ import time as _time
 _img_cache = {"t": 0.0, "names": {}}
 
 
+_images_ready = False
+
+
 def _ensure_images(conn):
+    global _images_ready
+    if _images_ready:
+        return
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS rosa.images (
@@ -188,6 +194,7 @@ def _ensure_images(conn):
         """
     )
     conn.commit()
+    _images_ready = True
 
 
 def save_image(name: str, png: bytes, coords: Optional[tuple] = None) -> None:
