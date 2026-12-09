@@ -63,7 +63,7 @@ def _connect():
         settings.database_url,
         prepare_threshold=None,   # pgbouncer transaction mode
         row_factory=dict_row,
-        connect_timeout=10,
+        connect_timeout=6,
     )
 
 

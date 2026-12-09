@@ -162,6 +162,34 @@ async def rosa_image(name: str):
     return FileResponse(p, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
 
+@app.get("/health/db")
+async def health_db(pw: str = ""):
+    import time
+    if pw != settings.admin_password:
+        raise HTTPException(403, "Unauthorized")
+    out = {"has_database_url": bool(settings.database_url)}
+    try:
+        from services import db_service as d
+        t0 = time.time()
+        conn = d._connect()
+        out["connect_ms"] = int((time.time() - t0) * 1000)
+        t1 = time.time(); conn.execute("select 1"); out["query_ms"] = int((time.time() - t1) * 1000)
+        t2 = time.time(); d._ensure_schema(conn); d._ensure_images(conn); out["ensure_ms"] = int((time.time() - t2) * 1000)
+        t3 = time.time(); conn.execute("select count(*) from rosa.assessments").fetchone(); out["count_ms"] = int((time.time() - t3) * 1000)
+        conn.close()
+        out["ok"] = True
+    except Exception as e:
+        out["ok"] = False
+        out["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+    t4 = time.time()
+    try:
+        from PIL import Image as _PIL
+        _PIL.open(FULL_PAGE).load(); out["image_load_ms"] = int((time.time() - t4) * 1000)
+    except Exception as e:
+        out["image_error"] = f"{type(e).__name__}: {str(e)[:120]}"
+    return out
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "version": settings.app_version}
