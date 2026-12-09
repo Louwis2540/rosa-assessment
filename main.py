@@ -167,7 +167,7 @@ async def health_db(pw: str = ""):
     import time
     if pw != settings.admin_password:
         raise HTTPException(403, "Unauthorized")
-    out = {"has_database_url": bool(settings.database_url)}
+    out = {"has_db_split": bool(settings.db_host and settings.db_user and settings.db_password), "has_database_url": bool(settings.database_url), "db_user": settings.db_user, "db_host": settings.db_host}
     try:
         from services import db_service as d
         t0 = time.time()

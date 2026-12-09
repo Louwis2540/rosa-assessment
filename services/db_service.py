@@ -57,14 +57,20 @@ _ready = False
 
 
 def _connect():
+    common = dict(prepare_threshold=None, row_factory=dict_row, connect_timeout=6)  # pgbouncer tx mode
+    if settings.db_host or settings.db_user or settings.db_password:
+        missing = [n for n, v in (("DB_HOST", settings.db_host), ("DB_USER", settings.db_user),
+                                  ("DB_PASSWORD", settings.db_password)) if not v]
+        if missing:
+            raise RuntimeError("missing env: " + ", ".join(missing))
+        return psycopg.connect(
+            host=settings.db_host.strip(), port=settings.db_port,
+            user=settings.db_user.strip(), password=settings.db_password.strip(),
+            dbname=settings.db_name, **common,
+        )
     if not settings.database_url:
-        raise RuntimeError("DATABASE_URL is not set")
-    return psycopg.connect(
-        settings.database_url,
-        prepare_threshold=None,   # pgbouncer transaction mode
-        row_factory=dict_row,
-        connect_timeout=6,
-    )
+        raise RuntimeError("DB_HOST/DB_USER/DB_PASSWORD (or DATABASE_URL) is not set")
+    return psycopg.connect(settings.database_url, **common)
 
 
 def _ensure_schema(conn):
