@@ -1,0 +1,170 @@
+"""Postgres (Supabase) storage for ROSA assessments.
+
+Schema `rosa`, table `assessments`. Connection string comes from DATABASE_URL
+(Supabase transaction pooler, port 6543). Prepared statements are disabled
+because pgbouncer in transaction mode does not support them.
+"""
+import json
+import secrets
+from datetime import datetime
+from typing import Optional
+
+import psycopg
+from psycopg.rows import dict_row
+
+from config import settings
+
+# (column, Thai/English header used by the dashboard, SQL type)
+COLUMNS = [
+    ("gender", "เพศ", "text"),
+    ("age", "อายุ", "text"),
+    ("weight", "น้ำหนัก(kg)", "text"),
+    ("height", "ส่วนสูง(cm)", "text"),
+    ("waist", "รอบเอว(นิ้ว)", "text"),
+    ("diseases", "โรคประจำตัว", "text"),
+    ("job_type", "ประเภทงาน", "text"),
+    ("department", "แผนก", "text"),
+    ("work_years", "อายุงาน(ปี)", "text"),
+    ("work_months", "อายุงาน(เดือน)", "text"),
+    ("computer_hours", "ชม.คอม/วัน", "text"),
+    ("chair_height_score", "คะแนนความสูงเบาะ", "integer"),
+    ("pan_depth_score", "คะแนนความลึกเบาะ", "integer"),
+    ("armrest_score", "คะแนนแขนพัก", "integer"),
+    ("back_support_score", "คะแนนพนักพิง", "integer"),
+    ("seat_pan_combined", "คะแนนรวมA(เบาะ)", "integer"),
+    ("armrest_back_combined", "คะแนนรวมA(แขน/หลัง)", "integer"),
+    ("table_a_score", "คะแนนตารางA", "integer"),
+    ("chair_duration", "Duration_A", "integer"),
+    ("section_a_score", "คะแนนSection_A", "integer"),
+    ("monitor_score", "คะแนนหน้าจอ", "integer"),
+    ("phone_score", "คะแนนโทรศัพท์", "integer"),
+    ("monitor_axis", "monitor_axis", "integer"),
+    ("phone_axis", "phone_axis", "integer"),
+    ("section_b_duration", "Duration_B", "integer"),
+    ("section_b_score", "คะแนนSection_B", "integer"),
+    ("mouse_score", "คะแนนเมาส์", "integer"),
+    ("keyboard_score", "คะแนนคีย์บอร์ด", "integer"),
+    ("mouse_axis", "mouse_axis", "integer"),
+    ("keyboard_axis", "keyboard_axis", "integer"),
+    ("section_c_duration", "Duration_C", "integer"),
+    ("section_c_score", "คะแนนSection_C", "integer"),
+    ("section_d_score", "คะแนนSection_D", "integer"),
+    ("rosa_final_score", "ROSA_Final", "integer"),
+    ("risk_level", "ระดับความเสี่ยง", "text"),
+]
+
+_ready = False
+
+
+def _connect():
+    if not settings.database_url:
+        raise RuntimeError("DATABASE_URL is not set")
+    return psycopg.connect(
+        settings.database_url,
+        prepare_threshold=None,   # pgbouncer transaction mode
+        row_factory=dict_row,
+        connect_timeout=10,
+    )
+
+
+def _ensure_schema(conn):
+    global _ready
+    if _ready:
+        return
+    cols = ",\n    ".join(f"{c} {t}" for c, _, t in COLUMNS)
+    conn.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS rosa.assessments (
+            row_id      text PRIMARY KEY,
+            created_at  timestamptz NOT NULL DEFAULT now(),
+            name        text NOT NULL,
+            {cols},
+            pdf_token   text NOT NULL,
+            result_json jsonb NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS assessments_created_at_idx "
+        "ON rosa.assessments (created_at DESC)"
+    )
+    conn.commit()
+    _ready = True
+
+
+def _num(v) -> Optional[int]:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _txt(v) -> str:
+    return "" if v is None else str(v)
+
+
+def save_assessment(result: dict) -> tuple[str, str]:
+    """Insert one assessment. Returns (row_id, pdf_token)."""
+    p = result.get("personal", {})
+    row_id = datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(2)
+    token = secrets.token_urlsafe(16)
+    diseases = ", ".join(p.get("diseases", []) or [])
+    if p.get("diseases_other"):
+        diseases += (" / " if diseases else "") + p["diseases_other"]
+
+    values = {}
+    for col, _, typ in COLUMNS:
+        if col == "diseases":
+            values[col] = diseases
+        elif col in p:
+            values[col] = _txt(p.get(col))
+        else:
+            v = result.get(col)
+            values[col] = _num(v) if typ == "integer" else _txt(v)
+
+    stored = dict(result)
+    stored["row_id"] = row_id
+    names = ["row_id", "name", *values.keys(), "pdf_token", "result_json"]
+    params = [row_id, _txt(p.get("name")), *values.values(), token,
+              json.dumps(stored, ensure_ascii=False)]
+    sql = (f"INSERT INTO rosa.assessments ({', '.join(names)}) "
+           f"VALUES ({', '.join(['%s'] * len(names))})")
+    with _connect() as conn:
+        _ensure_schema(conn)
+        conn.execute(sql, params)
+        conn.commit()
+    return row_id, token
+
+
+def get_all_assessments() -> list:
+    """Return rows keyed by the same Thai headers the dashboard already uses."""
+    with _connect() as conn:
+        _ensure_schema(conn)
+        rows = conn.execute(
+            "SELECT * FROM rosa.assessments ORDER BY created_at DESC"
+        ).fetchall()
+    out = []
+    for r in rows:
+        rec = {
+            "ID": r["row_id"],
+            "วันที่": r["created_at"].astimezone().strftime("%d/%m/%Y %H:%M"),
+            "ชื่อ-สกุล": r["name"],
+        }
+        for col, header, _ in COLUMNS:
+            v = r[col]
+            rec[header] = "" if v is None else v
+        rec["PDF_URL"] = f"/download-pdf?id={r['row_id']}&t={r['pdf_token']}"
+        out.append(rec)
+    return out
+
+
+def get_result_for_pdf(row_id: str, token: str) -> Optional[dict]:
+    with _connect() as conn:
+        _ensure_schema(conn)
+        r = conn.execute(
+            "SELECT result_json, pdf_token FROM rosa.assessments WHERE row_id = %s",
+            (row_id,),
+        ).fetchone()
+    if not r or not secrets.compare_digest(r["pdf_token"], token or ""):
+        return None
+    return r["result_json"]

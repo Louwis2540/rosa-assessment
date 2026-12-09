@@ -1424,10 +1424,7 @@ function renderResult(result) {
     tips.map(t => `<div class="mb-2"><i class="bi bi-arrow-right-circle text-primary me-2"></i>${t}</div>`).join('');
 
   const pdfBtn = document.getElementById('r-pdf-btn');
-  if (result.pdf_local) {
-    pdfBtn.href = `/download-pdf?path=${encodeURIComponent(result.pdf_local)}`;
-    pdfBtn.style.display = '';
-  } else if (result.pdf_url) {
+  if (result.pdf_url) {
     pdfBtn.href = result.pdf_url;
     pdfBtn.style.display = '';
   } else {
